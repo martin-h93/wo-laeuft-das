@@ -91,6 +91,20 @@ details.all[open] summary::after{content:"–"}
 .login{max-width:420px;margin:70px auto 0;padding:0 18px}
 .login h2{margin-bottom:6px}
 .login p{color:var(--mute);font-size:.9rem;margin-bottom:18px}
+.rates{display:flex;flex-wrap:wrap;gap:8px;margin:-6px 0 16px}
+.rate{display:inline-flex;align-items:center;gap:7px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 11px;font-weight:700;font-size:.95rem;text-decoration:none;color:var(--text)}
+.rate small{font-weight:400;color:var(--mute);font-size:.74rem}
+.rate img{width:20px;height:20px;border-radius:5px}
+a.chip,a.cc,a.rate{text-decoration:none;color:inherit}
+a.chip:hover,a.cc:hover,a.rate:hover{border-color:#4a5578}
+.heat{overflow-x:auto;padding-bottom:6px}
+.heat table{border-collapse:separate;border-spacing:3px;font-size:.74rem}
+.heat th{color:var(--mute);font-weight:600;padding:2px 4px;text-align:center}
+.heat td{min-width:34px;height:26px;text-align:center;border-radius:5px;color:#fff;font-weight:700}
+.heat td.na{background:var(--panel2);color:transparent}
+.heat .ep{color:var(--mute);font-weight:600;background:none;min-width:24px;text-align:right}
+.sgcredit{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:.78rem;color:var(--mute);text-decoration:none}
+.sgcredit img{width:16px;height:16px;border-radius:4px}
 .pagefoot{max-width:1100px;margin:30px auto 0;padding:0 16px;font-size:.74rem;color:var(--mute);text-align:center;line-height:1.6}
 .pagefoot a{color:#aab3cc}
 @media(max-width:520px){.brand{display:none}.head img,.head .ph{width:96px}}
@@ -243,10 +257,81 @@ async function doSearch(q) {
   }
 }
 
-function chip(p, mine, extra) {
-  return '<span class="chip' + (mine ? " mine" : "") + '">' +
+function safeLink(u) {
+  return typeof u === "string" && /^https:\/\//.test(u) ? u : "";
+}
+
+function chip(p, mine, extra, href) {
+  const link = safeLink(href);
+  const tag = link ? "a" : "span";
+  return "<" + tag + ' class="chip' + (mine ? " mine" : "") + '"' + (link ? ' href="' + esc(link) + '" target="_blank" rel="noopener"' : "") + ">" +
     (p.logo ? '<img loading="lazy" src="' + IMG + 'w92' + p.logo + '" alt="">' : '<span class="lg">' + esc(p.name.slice(0, 2)) + "</span>") +
-    esc(p.name) + (extra ? "<small>" + esc(extra) + "</small>" : "") + "</span>";
+    esc(p.name) + (extra ? "<small>" + esc(extra) + "</small>" : "") + "</" + tag + ">";
+}
+
+function countryPill(code, t) {
+  const link = safeLink(t.countries[code] && t.countries[code].link);
+  const inner = flag(code) + " " + esc(countryName(code));
+  return link ? '<a class="cc" href="' + esc(link) + '" target="_blank" rel="noopener">' + inner + "</a>" : '<span class="cc">' + inner + "</span>";
+}
+
+function heatColor(r) {
+  const x = Math.max(0, Math.min(1, (r - 5) / 4.5));
+  return "hsl(" + Math.round(x * 125) + ",62%,36%)";
+}
+
+function sgCredit(sg) {
+  const a = sg.attribution;
+  const link = safeLink(a.url) || "https://seriesgraph.com";
+  const icon = safeLink(a.icon);
+  return '<a class="sgcredit" href="' + esc(link) + '" target="_blank" rel="noopener">' + (icon ? '<img src="' + esc(icon) + '" alt="">' : "") + esc(a.text || "Series Graph") + "</a>";
+}
+
+function renderRatings(t, r) {
+  if (!r) return "";
+  let badges = "";
+  const o = r.omdb || {};
+  if (o.rt) badges += '<span class="rate"><span>🍅</span> ' + esc(o.rt) + " <small>Rotten Tomatoes</small></span>";
+  if (o.imdb) badges += '<span class="rate"><span>⭐</span> ' + esc(o.imdb.replace("/10", "")) + " <small>IMDb</small></span>";
+  if (o.meta) badges += '<span class="rate"><span>Ⓜ️</span> ' + esc(o.meta.replace("/100", "")) + " <small>Metacritic</small></span>";
+  const sg = r.seriesGraph;
+  if (sg && sg.rating !== null) {
+    const a = sg.attribution;
+    const icon = safeLink(a.icon);
+    badges += '<a class="rate" href="' + esc(safeLink(a.url) || "https://seriesgraph.com") + '" target="_blank" rel="noopener">' + (icon ? '<img src="' + esc(icon) + '" alt="">' : "") +
+      sg.rating.toFixed(1) + " <small>" + esc(a.text || "Series Graph") + (sg.votes ? " · " + sg.votes + " Stimmen" : "") + "</small></a>";
+  }
+  let html = badges ? '<div class="rates">' + badges + "</div>" : "";
+  if (sg && sg.episodes.length) {
+    const eps = sg.episodes.filter((e) => e.s > 0);
+    const seasons = [...new Set(eps.map((e) => e.s))].sort((a, b) => a - b);
+    const maxEp = Math.max(...eps.map((e) => e.e));
+    const map = new Map(eps.map((e) => [e.s + "x" + e.e, e]));
+    let tb = '<table><thead><tr><th></th>' + seasons.map((s) => "<th>S" + s + "</th>").join("") + "</tr></thead><tbody>";
+    for (let i = 1; i <= maxEp; i++) {
+      tb += '<tr><td class="ep">' + i + "</td>" + seasons.map((s) => {
+        const e = map.get(s + "x" + i);
+        if (!e || e.r === null) return '<td class="na">·</td>';
+        return '<td style="background:' + heatColor(e.r) + '" title="S' + s + " E" + i + ": " + e.r.toFixed(1) + (e.v ? " (" + e.v + " Stimmen)" : "") + '">' + e.r.toFixed(1) + "</td>";
+      }).join("") + "</tr>";
+    }
+    tb += "</tbody></table>";
+    html += "<h3>Episoden-Bewertungen</h3>" + '<div class="heat">' + tb + "</div>" + sgCredit(sg);
+  }
+  return html;
+}
+
+async function loadRatings(t) {
+  if (t.ratingsData !== undefined) return;
+  t.ratingsData = null;
+  try {
+    const r = await api({ action: "ratings", type: t.type, id: t.id, imdb: t.imdbId || "" });
+    t.ratingsData = r;
+  } catch (e) {
+    t.ratingsData = null;
+  }
+  const box = $("#ratings");
+  if (box && state.current === t) box.innerHTML = renderRatings(t, t.ratingsData);
 }
 
 function isMine(p) {
@@ -282,13 +367,13 @@ function renderTitle(t) {
     "<div><h2>" + esc(t.title) + '</h2><div class="sub">' + (t.type === "tv" ? "Serie" : "Film") + (t.year ? " · " + esc(t.year) : "") +
     (t.rating ? " · ★ " + t.rating : "") + (t.original && t.original !== t.title ? " · " + esc(t.original) : "") + "</div><p>" + esc(t.overview || "") + "</p></div></div>";
   html += verdict;
+  html += '<div id="ratings">' + (t.ratingsData ? renderRatings(t, t.ratingsData) : "") + "</div>";
 
+  const homeLink = home ? home.link : "";
   html += "<h3>Deutschland</h3>";
-  html += homeStream.length ? '<div class="chips">' + homeStream.map((p) => chip(p, isMine(p), p.label)).join("") + "</div>" : '<div class="none">Kein Abo-Anbieter gefunden.</div>';
-  const rentBuy = [];
-  const seen = new Set();
-  if (home) [["rent", "Leihen"], ["buy", "Kaufen"]].forEach(([k, l]) => (home[k] || []).forEach((p) => { if (!seen.has(p.id)) { seen.add(p.id); rentBuy.push({ ...p, label: l }); } }));
-  if (rentBuy.length) html += '<h3>Leihen oder kaufen</h3><div class="chips">' + rentBuy.map((p) => chip(p, false, p.label)).join("") + "</div>";
+  html += homeStream.length ? '<div class="chips">' + homeStream.map((p) => chip(p, isMine(p), p.label, homeLink)).join("") + "</div>" : '<div class="none">Kein Abo-Anbieter gefunden.</div>';
+  if (home && home.rent.length) html += '<h3>Gegen Gebühr leihen</h3><div class="chips">' + home.rent.map((p) => chip(p, false, "", homeLink)).join("") + "</div>";
+  if (home && home.buy.length) html += '<h3>Kaufen</h3><div class="chips">' + home.buy.map((p) => chip(p, false, "", homeLink)).join("") + "</div>";
 
   html += "<h3>Deine Abos im Ausland</h3>";
   if (!subs.length) {
@@ -305,7 +390,7 @@ function renderTitle(t) {
       });
       codes.sort((a, b) => countryName(a).localeCompare(countryName(b), "de"));
       return '<div class="arow">' + chip({ name, logo }, true) +
-        (codes.length ? '<div class="countries">' + codes.map((c) => '<span class="cc">' + flag(c) + " " + esc(countryName(c)) + "</span>").join("") + "</div>" : '<div class="none">In keinem anderen Land gefunden.</div>') + "</div>";
+        (codes.length ? '<div class="countries">' + codes.map((c) => countryPill(c, t)).join("") + "</div>" : '<div class="none">In keinem anderen Land gefunden.</div>') + "</div>";
     });
     html += '<div class="abroad">' + rows.join("") + "</div>";
   }
@@ -314,7 +399,7 @@ function renderTitle(t) {
   if (codes.length) {
     html += '<details class="all"><summary>Alle Länder mit Abo-Anbietern (' + codes.length + ")</summary>" +
       codes.map((c) => '<div class="crow"><div class="cn">' + flag(c) + " " + esc(countryName(c)) + '</div><div class="chips">' +
-        streamList(t.countries[c]).map((p) => chip(p, isMine(p), p.label)).join("") + "</div></div>").join("") + "</details>";
+        streamList(t.countries[c]).map((p) => chip(p, isMine(p), p.label, t.countries[c].link)).join("") + "</div></div>").join("") + "</details>";
   }
 
   const jw = "https://www.justwatch.com/de/Suche?q=" + encodeURIComponent(t.title);
@@ -336,6 +421,7 @@ async function openTitle(item) {
     state.current = t;
     box.innerHTML = renderTitle(t);
     $("#cl").onclick = closeDetail;
+    loadRatings(t);
   } catch (e) {
     closeDetail();
     handleError(e, $("#main"));
