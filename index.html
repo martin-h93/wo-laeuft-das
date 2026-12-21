@@ -64,6 +64,10 @@ h3{font-size:.78rem;text-transform:uppercase;letter-spacing:.09em;color:var(--mu
 .arow{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
 .arow .chip{background:transparent;border:0;padding:0;margin-bottom:10px;font-weight:700}
 .countries{display:flex;flex-wrap:wrap;gap:6px}
+.cc.extra{display:none}
+.countries.open .cc.extra{display:inline-block}
+button.cc.more{cursor:pointer;color:var(--text);border-color:#4a5578;font:inherit;font-size:.82rem}
+button.cc.more:hover{background:var(--panel2)}
 .cc{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:.82rem;white-space:nowrap}
 .none{color:var(--mute);font-size:.9rem}
 details.all{margin-top:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
@@ -130,6 +134,8 @@ a.rate:hover{border-color:#4a5578}
 
 <script>
 const HOME = "DE";
+const PRIORITY_COUNTRIES = ["US", "GB", "CA", "AU", "FR", "ES", "IT", "NL", "AT", "CH", "JP", "KR", "SE", "NO", "DK", "PL", "BR", "MX", "IN"];
+const COUNTRY_LIMIT = 10;
 const IMG = "https://image.tmdb.org/t/p/";
 
 const PROVIDERS = [
@@ -267,8 +273,21 @@ function chip(p, mine, extra) {
     esc(p.name) + (extra ? "<small>" + esc(extra) + "</small>" : "") + "</span>";
 }
 
-function countryPill(code) {
-  return '<span class="cc">' + flag(code) + " " + esc(countryName(code)) + "</span>";
+function countryPill(code, extra) {
+  return '<span class="cc' + (extra ? " extra" : "") + '">' + flag(code) + " " + esc(countryName(code)) + "</span>";
+}
+
+function sortCountries(codes) {
+  const rank = (c) => { const i = PRIORITY_COUNTRIES.indexOf(c); return i === -1 ? 999 : i; };
+  return codes.slice().sort((a, b) => rank(a) - rank(b) || countryName(a).localeCompare(countryName(b), "de"));
+}
+
+function countryList(codes) {
+  const sorted = sortCountries(codes);
+  if (sorted.length <= COUNTRY_LIMIT) return '<div class="countries">' + sorted.map((c) => countryPill(c)).join("") + "</div>";
+  const rest = sorted.length - COUNTRY_LIMIT;
+  return '<div class="countries">' + sorted.map((c, i) => countryPill(c, i >= COUNTRY_LIMIT)).join("") +
+    '<button class="cc more" data-more="' + rest + '">+ ' + rest + " weitere Länder</button></div>";
 }
 
 function heatColor(r) {
@@ -383,9 +402,8 @@ function renderTitle(t) {
         const hit = streamList(c).find((p) => matches(s, p.name));
         if (hit) { codes.push(code); if (!logo) logo = hit.logo; }
       });
-      codes.sort((a, b) => countryName(a).localeCompare(countryName(b), "de"));
       return '<div class="arow">' + chip({ name, logo }, true) +
-        (codes.length ? '<div class="countries">' + codes.map((c) => countryPill(c)).join("") + "</div>" : '<div class="none">In keinem anderen Land gefunden.</div>') + "</div>";
+        (codes.length ? countryList(codes) : '<div class="none">In keinem anderen Land gefunden.</div>') + "</div>";
     });
     html += '<div class="abroad">' + rows.join("") + "</div>";
   }
@@ -428,7 +446,15 @@ function closeDetail() {
   document.body.style.overflow = "";
 }
 
-$("#ovDetail").addEventListener("click", (e) => { if (e.target.id === "ovDetail") closeDetail(); });
+$("#ovDetail").addEventListener("click", (e) => {
+  if (e.target.id === "ovDetail") { closeDetail(); return; }
+  const more = e.target.closest("button.more");
+  if (more) {
+    const box = more.parentElement;
+    const open = box.classList.toggle("open");
+    more.textContent = open ? "weniger anzeigen" : "+ " + more.dataset.more + " weitere Länder";
+  }
+});
 $("#ovSet").addEventListener("click", (e) => { if (e.target.id === "ovSet") closeSettings(); });
 
 function renderSettings() {
