@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0b0d12">
 <title>Wo läuft das?</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
 :root{--bg:#0b0d12;--panel:#141821;--panel2:#1b2030;--line:#262c3d;--text:#e9ecf4;--mute:#8b93a8;--accent:#e50914;--ok:#2ecc71;--okbg:rgba(46,204,113,.14)}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -68,6 +69,8 @@ h3{font-size:.78rem;text-transform:uppercase;letter-spacing:.09em;color:var(--mu
 .countries.open .cc.extra{display:inline-block}
 button.cc.more{cursor:pointer;color:var(--text);border-color:#4a5578;font:inherit;font-size:.82rem}
 button.cc.more:hover{background:var(--panel2)}
+a.chip,a.cc{text-decoration:none;color:inherit}
+a.chip:hover,a.cc:hover{border-color:#4a5578}
 .cc{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:.82rem;white-space:nowrap}
 .none{color:var(--mute);font-size:.9rem}
 details.all{margin-top:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
@@ -111,6 +114,7 @@ a.rate:hover{border-color:#4a5578}
 .sgcredit img{width:16px;height:16px;border-radius:4px}
 .pagefoot{max-width:1100px;margin:30px auto 0;padding:0 16px;font-size:.74rem;color:var(--mute);text-align:center;line-height:1.6}
 .pagefoot a{color:#aab3cc}
+.pagefoot .tmdb{height:12px;margin-top:8px}
 @media(max-width:520px){.brand{display:none}.head img,.head .ph{width:96px}}
 </style>
 </head>
@@ -126,7 +130,7 @@ a.rate:hover{border-color:#4a5578}
   </div>
 </div>
 <main id="main"><div class="hint">Tippe einen Film- oder Serientitel ein.</div></main>
-<div class="pagefoot">Streaming-Daten von <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>, bereitgestellt über TMDB. Dieses Produkt nutzt die TMDB-API, wird aber nicht von TMDB unterstützt oder zertifiziert. Keine Gewähr für Aktualität.</div>
+<div class="pagefoot">Streaming-Daten von <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>, bereitgestellt über TMDB. Dieses Produkt nutzt die TMDB-API, wird aber nicht von TMDB unterstützt oder zertifiziert. Keine Gewähr für Aktualität.<br><span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span><br><a href="https://www.themoviedb.org" target="_blank" rel="noopener"><img class="tmdb" src="tmdb-logo.svg" alt="TMDB"></a></div>
 
 <div class="overlay" id="ovDetail"><div class="sheet" id="detail"></div></div>
 <div class="overlay" id="ovSet"><div class="sheet set" id="settings"></div></div>
@@ -145,7 +149,8 @@ const PROVIDERS = [
   { key: "sky", name: "Sky", match: "^sky" },
   { key: "wow", name: "WOW", match: "^wow" },
   { key: "paramount", name: "Paramount+", match: "paramount" },
-  { key: "apple", name: "Apple TV+", match: "^apple tv" }
+  { key: "apple", name: "Apple TV+", match: "^apple tv" },
+  { key: "hbo", name: "HBO Max", match: "^hbo max" }
 ];
 
 const LS = {
@@ -159,7 +164,8 @@ const state = {
   subs: LS.get("wl_subs", ["netflix", "prime", "disney"]),
   custom: LS.get("wl_custom", []),
   cache: new Map(),
-  searchSeq: 0
+  searchSeq: 0,
+  openSeq: 0
 };
 
 const $ = (s) => document.querySelector(s);
@@ -187,44 +193,62 @@ function countryName(code) {
   try { return regionNames.of(code) || code; } catch (e) { return code; }
 }
 
-async function api(params) {
-  if (!state.api || !state.token) { const e = new Error("login"); e.code = "login"; throw e; }
-  const url = new URL(state.api);
+async function api(params, cred = state) {
+  if (!cred.api || !cred.token) { const e = new Error("login"); e.code = "login"; throw e; }
+  const url = new URL(cred.api);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   let res;
   try {
-    res = await fetch(url.toString(), { headers: { "X-Token": state.token } });
+    res = await fetch(url.toString(), { headers: { "X-Token": cred.token } });
   } catch (e) {
     const err = new Error("Keine Verbindung zum Server.");
     err.code = "net";
     throw err;
   }
-  if (res.status === 401) { const e = new Error("Zugangscode falsch."); e.code = "login"; throw e; }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.error !== "tmdb_401") { const e = new Error("Zugangscode falsch."); e.code = "login"; throw e; }
   if (!res.ok) { const e = new Error(data.error === "tmdb_401" ? "TMDB-Key ungültig." : "Fehler beim Abruf (" + (data.error || res.status) + ")."); e.code = "srv"; throw e; }
   return data;
 }
 
-function showLogin(msg) {
+function isHttpsUrl(u) {
+  try { return new URL(u).protocol === "https:"; } catch (e) { return false; }
+}
+
+function closeLogin() {
+  $("#ovLogin").classList.remove("open");
+}
+
+function showLogin(msg, opts = {}) {
   const el = $("#login");
   el.innerHTML = '<h2>Zugang</h2><p>' + esc(msg || "Trage einmalig die Adresse deines Workers und deinen Zugangscode ein.") + '</p>' +
-    '<label class="field"><span>Worker-Adresse</span><input id="lApi" type="url" placeholder="https://….workers.dev" value="' + esc(state.api) + '"></label>' +
+    '<label class="field"><span>Worker-Adresse</span><input id="lApi" type="url" placeholder="https://….workers.dev" value="' + esc(opts.api ?? state.api) + '"></label>' +
     '<label class="field"><span>Zugangscode</span><input id="lTok" type="password" autocomplete="off" value=""></label>' +
-    '<button class="btn" id="lGo" style="width:100%">Speichern</button>';
+    '<button class="btn" id="lGo" style="width:100%">Speichern</button>' +
+    (opts.cancel ? '<button class="btn sec2" id="lCancel" style="width:100%;margin-top:8px">Abbrechen</button>' : "");
   $("#ovLogin").classList.add("open");
+  if (opts.cancel) $("#lCancel").onclick = closeLogin;
   $("#lGo").onclick = async () => {
-    state.api = $("#lApi").value.trim();
-    state.token = $("#lTok").value.trim();
+    const cred = { api: $("#lApi").value.trim(), token: $("#lTok").value.trim() };
+    const retry = (m) => showLogin(m, { ...opts, api: cred.api });
+    if (!cred.api || !cred.token) { retry("Bitte beide Felder ausfüllen."); return; }
+    if (!isHttpsUrl(cred.api)) { retry("Die Worker-Adresse muss mit https:// beginnen."); return; }
+    const go = $("#lGo");
+    go.disabled = true;
+    try {
+      await api({ action: "ping" }, cred);
+    } catch (e) {
+      if (go.isConnected && $("#ovLogin").classList.contains("open")) retry(e.message);
+      return;
+    }
+    if (!go.isConnected || !$("#ovLogin").classList.contains("open")) return;
+    state.api = cred.api;
+    state.token = cred.token;
     LS.set("wl_api", state.api);
     LS.set("wl_token", state.token);
-    try {
-      await api({ action: "ping" });
-      $("#ovLogin").classList.remove("open");
-      const q = $("#q").value.trim();
-      if (q.length >= 2) doSearch(q);
-    } catch (e) {
-      showLogin(e.message === "login" ? "Bitte beide Felder ausfüllen." : e.message);
-    }
+    closeLogin();
+    const q = $("#q").value.trim();
+    if (q.length >= 2) doSearch(q);
   };
 }
 
@@ -237,7 +261,7 @@ let debounce;
 $("#q").addEventListener("input", (ev) => {
   clearTimeout(debounce);
   const q = ev.target.value.trim();
-  if (q.length < 2) { $("#main").innerHTML = '<div class="hint">Tippe einen Film- oder Serientitel ein.</div>'; return; }
+  if (q.length < 2) { state.searchSeq++; $("#main").innerHTML = '<div class="hint">Tippe einen Film- oder Serientitel ein.</div>'; return; }
   debounce = setTimeout(() => doSearch(q), 380);
 });
 $("#q").addEventListener("keydown", (ev) => {
@@ -267,14 +291,21 @@ function safeLink(u) {
   return typeof u === "string" && /^https:\/\//.test(u) ? u : "";
 }
 
-function chip(p, mine, extra) {
-  return '<span class="chip' + (mine ? " mine" : "") + '">' +
-    (p.logo ? '<img loading="lazy" src="' + IMG + 'w92' + p.logo + '" alt="">' : '<span class="lg">' + esc(p.name.slice(0, 2)) + "</span>") +
-    esc(p.name) + (extra ? "<small>" + esc(extra) + "</small>" : "") + "</span>";
+function linkTag(cls, link) {
+  const href = safeLink(link);
+  return href ? ['<a class="' + cls + '" href="' + esc(href) + '" target="_blank" rel="noopener">', "</a>"] : ['<span class="' + cls + '">', "</span>"];
 }
 
-function countryPill(code, extra) {
-  return '<span class="cc' + (extra ? " extra" : "") + '">' + flag(code) + " " + esc(countryName(code)) + "</span>";
+function chip(p, mine, extra, link) {
+  const [open, close] = linkTag("chip" + (mine ? " mine" : ""), link);
+  return open +
+    (p.logo ? '<img loading="lazy" src="' + IMG + 'w92' + p.logo + '" alt="">' : '<span class="lg">' + esc(p.name.slice(0, 2)) + "</span>") +
+    esc(p.name) + (extra ? "<small>" + esc(extra) + "</small>" : "") + close;
+}
+
+function countryPill(code, extra, link) {
+  const [open, close] = linkTag("cc" + (extra ? " extra" : ""), link);
+  return open + flag(code) + " " + esc(countryName(code)) + close;
 }
 
 function sortCountries(codes) {
@@ -282,11 +313,11 @@ function sortCountries(codes) {
   return codes.slice().sort((a, b) => rank(a) - rank(b) || countryName(a).localeCompare(countryName(b), "de"));
 }
 
-function countryList(codes) {
+function countryList(codes, countries) {
   const sorted = sortCountries(codes);
-  if (sorted.length <= COUNTRY_LIMIT) return '<div class="countries">' + sorted.map((c) => countryPill(c)).join("") + "</div>";
+  if (sorted.length <= COUNTRY_LIMIT) return '<div class="countries">' + sorted.map((c) => countryPill(c, false, countries[c].link)).join("") + "</div>";
   const rest = sorted.length - COUNTRY_LIMIT;
-  return '<div class="countries">' + sorted.map((c, i) => countryPill(c, i >= COUNTRY_LIMIT)).join("") +
+  return '<div class="countries">' + sorted.map((c, i) => countryPill(c, i >= COUNTRY_LIMIT, countries[c].link)).join("") +
     '<button class="cc more" data-more="' + rest + '">+ ' + rest + " weitere Länder</button></div>";
 }
 
@@ -343,7 +374,7 @@ async function loadRatings(t) {
     const r = await api({ action: "ratings", type: t.type, id: t.id, imdb: t.imdbId || "" });
     t.ratingsData = r;
   } catch (e) {
-    t.ratingsData = null;
+    t.ratingsData = undefined;
   }
   const box = $("#ratings");
   if (box && state.current === t) box.innerHTML = renderRatings(t, t.ratingsData);
@@ -377,7 +408,7 @@ function renderTitle(t) {
     verdict = '<div class="verdict">In Deutschland nicht im Abo oder gratis gefunden</div>';
   }
 
-  let html = '<button class="close" id="cl" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+  let html = CLOSE_BTN;
   html += '<div class="head">' + (t.poster ? '<img src="' + IMG + 'w342' + t.poster + '" alt="">' : '<div class="ph"></div>') +
     "<div><h2>" + esc(t.title) + '</h2><div class="sub">' + (t.type === "tv" ? "Serie" : "Film") + (t.year ? " · " + esc(t.year) : "") +
     (t.rating ? " · ★ " + t.rating : "") + (t.original && t.original !== t.title ? " · " + esc(t.original) : "") + "</div><p>" + esc(t.overview || "") + "</p></div></div>";
@@ -385,9 +416,9 @@ function renderTitle(t) {
   html += '<div id="ratings">' + (t.ratingsData ? renderRatings(t, t.ratingsData) : "") + "</div>";
 
   html += "<h3>Deutschland</h3>";
-  html += homeStream.length ? '<div class="chips">' + homeStream.map((p) => chip(p, isMine(p), p.label)).join("") + "</div>" : '<div class="none">Kein Abo-Anbieter gefunden.</div>';
-  if (home && home.rent.length) html += '<h3>Gegen Gebühr leihen</h3><div class="chips">' + home.rent.map((p) => chip(p, false)).join("") + "</div>";
-  if (home && home.buy.length) html += '<h3>Kaufen</h3><div class="chips">' + home.buy.map((p) => chip(p, false)).join("") + "</div>";
+  html += homeStream.length ? '<div class="chips">' + homeStream.map((p) => chip(p, isMine(p), p.label, home.link)).join("") + "</div>" : '<div class="none">Kein Abo-Anbieter gefunden.</div>';
+  if (home && home.rent.length) html += '<h3>Gegen Gebühr leihen</h3><div class="chips">' + home.rent.map((p) => chip(p, false, "", home.link)).join("") + "</div>";
+  if (home && home.buy.length) html += '<h3>Kaufen</h3><div class="chips">' + home.buy.map((p) => chip(p, false, "", home.link)).join("") + "</div>";
 
   html += "<h3>Deine Abos im Ausland</h3>";
   if (!subs.length) {
@@ -403,7 +434,7 @@ function renderTitle(t) {
         if (hit) { codes.push(code); if (!logo) logo = hit.logo; }
       });
       return '<div class="arow">' + chip({ name, logo }, true) +
-        (codes.length ? countryList(codes) : '<div class="none">In keinem anderen Land gefunden.</div>') + "</div>";
+        (codes.length ? countryList(codes, t.countries) : '<div class="none">In keinem anderen Land gefunden.</div>') + "</div>";
     });
     html += '<div class="abroad">' + rows.join("") + "</div>";
   }
@@ -412,7 +443,7 @@ function renderTitle(t) {
   if (codes.length) {
     html += '<details class="all"><summary>Alle Länder mit Abo-Anbietern (' + codes.length + ")</summary>" +
       codes.map((c) => '<div class="crow"><div class="cn">' + flag(c) + " " + esc(countryName(c)) + '</div><div class="chips">' +
-        streamList(t.countries[c]).map((p) => chip(p, isMine(p), p.label)).join("") + "</div></div>").join("") + "</details>";
+        streamList(t.countries[c]).map((p) => chip(p, isMine(p), p.label, t.countries[c].link)).join("") + "</div></div>").join("") + "</details>";
   }
 
   const jw = "https://www.justwatch.com/de/Suche?q=" + encodeURIComponent(t.title);
@@ -421,33 +452,61 @@ function renderTitle(t) {
   return html;
 }
 
+const CLOSE_BTN = '<button class="close" id="cl" aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+
 async function openTitle(item) {
+  const seq = ++state.openSeq;
   const box = $("#detail");
-  $("#ovDetail").classList.add("open");
-  document.body.style.overflow = "hidden";
-  box.innerHTML = '<button class="close" id="cl"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button><div class="spin"></div>';
-  $("#cl").onclick = closeDetail;
+  if (!$("#ovDetail").classList.contains("open")) openOverlay("#ovDetail");
+  box.innerHTML = CLOSE_BTN + '<div class="spin"></div>';
+  $("#cl").onclick = goBack;
   const key = item.type + ":" + item.id;
   try {
     let t = state.cache.get(key);
     if (!t) { t = await api({ action: "title", type: item.type, id: item.id }); state.cache.set(key, t); }
+    if (seq !== state.openSeq) return;
     state.current = t;
     box.innerHTML = renderTitle(t);
-    $("#cl").onclick = closeDetail;
+    $("#cl").onclick = goBack;
     loadRatings(t);
   } catch (e) {
-    closeDetail();
-    handleError(e, $("#main"));
+    if (seq !== state.openSeq) return;
+    if (e.code === "login") { goBack(); handleError(e); return; }
+    box.innerHTML = CLOSE_BTN + '<div class="err" style="margin-top:60px">' + esc(e.message) + '</div><button class="btn sec2" id="retry">Erneut versuchen</button>';
+    $("#cl").onclick = goBack;
+    $("#retry").onclick = () => openTitle(item);
   }
 }
 
+// Jede geöffnete Ansicht ist ein Eintrag im Browserverlauf, damit die Zurück-Taste sie schließt.
+let goingBack = false;
+
+function openOverlay(sel) {
+  $(sel).classList.add("open");
+  document.body.style.overflow = "hidden";
+  history.pushState({ overlay: sel }, "");
+}
+
+function goBack() {
+  if (goingBack) return;
+  goingBack = true;
+  history.back();
+}
+
+window.addEventListener("popstate", () => {
+  goingBack = false;
+  if ($("#ovSet").classList.contains("open")) closeSettings();
+  else closeDetail();
+});
+
 function closeDetail() {
+  state.openSeq++;
   $("#ovDetail").classList.remove("open");
   document.body.style.overflow = "";
 }
 
 $("#ovDetail").addEventListener("click", (e) => {
-  if (e.target.id === "ovDetail") { closeDetail(); return; }
+  if (e.target.id === "ovDetail") { goBack(); return; }
   const more = e.target.closest("button.more");
   if (more) {
     const box = more.parentElement;
@@ -455,7 +514,7 @@ $("#ovDetail").addEventListener("click", (e) => {
     more.textContent = open ? "weniger anzeigen" : "+ " + more.dataset.more + " weitere Länder";
   }
 });
-$("#ovSet").addEventListener("click", (e) => { if (e.target.id === "ovSet") closeSettings(); });
+$("#ovSet").addEventListener("click", (e) => { if (e.target.id === "ovSet") goBack(); });
 
 function renderSettings() {
   const box = $("#settings");
@@ -465,7 +524,7 @@ function renderSettings() {
     '<div class="addrow"><input id="newName" placeholder="Anbieter hinzufügen, z. B. Joyn" autocomplete="off"><button class="btn" id="addBtn">+</button></div>' +
     '<div class="foot">Der Name wird mit den Anbieternamen von JustWatch verglichen. Heißt ein Anbieter dort anders, erscheint er nicht.</div>' +
     '<div style="margin-top:22px;display:flex;gap:8px"><button class="btn sec2" id="relog">Zugang ändern</button></div>';
-  $("#cs").onclick = closeSettings;
+  $("#cs").onclick = goBack;
   box.querySelectorAll("input[type=checkbox]").forEach((cb) => cb.onchange = () => {
     const k = cb.dataset.k;
     state.subs = cb.checked ? state.subs.concat(k) : state.subs.filter((x) => x !== k);
@@ -482,7 +541,7 @@ function renderSettings() {
   });
   $("#addBtn").onclick = addCustom;
   $("#newName").addEventListener("keydown", (e) => { if (e.key === "Enter") addCustom(); });
-  $("#relog").onclick = () => { closeSettings(); showLogin(""); };
+  $("#relog").onclick = () => { goBack(); showLogin("", { cancel: true }); };
 }
 
 function addCustom() {
@@ -503,15 +562,17 @@ function closeSettings() {
   document.body.style.overflow = "";
   if ($("#ovDetail").classList.contains("open") && state.current) {
     $("#detail").innerHTML = renderTitle(state.current);
-    $("#cl").onclick = closeDetail;
+    $("#cl").onclick = goBack;
     document.body.style.overflow = "hidden";
   }
 }
 
-$("#openSet").onclick = () => { renderSettings(); $("#ovSet").classList.add("open"); document.body.style.overflow = "hidden"; };
+$("#openSet").onclick = () => { if ($("#ovSet").classList.contains("open")) return; renderSettings(); openOverlay("#ovSet"); };
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if ($("#ovSet").classList.contains("open")) closeSettings(); else closeDetail(); }
+  if (e.key !== "Escape") return;
+  if ($("#ovLogin").classList.contains("open")) { if ($("#lCancel")) closeLogin(); return; }
+  if ($("#ovSet").classList.contains("open") || $("#ovDetail").classList.contains("open")) goBack();
 });
 
 if (!state.api || !state.token) showLogin("");
